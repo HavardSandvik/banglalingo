@@ -76,4 +76,15 @@ main{max-width:620px;margin:0 auto;padding-bottom:40px}
 .unit:active,.les:active,.opt:active,.tile:active{transform:translateY(2px)}
 .fb.good{animation:pop .25s ease-out}
 @keyframes pop{from{transform:translateY(12px) scale(.97)}}
+.btn.alt:disabled{opacity:.4;cursor:default}
+.dots .track{height:9px}
+.mic{display:grid;place-items:center;width:104px;height:104px;margin:22px auto 16px;border:0;border-radius:50%;background:#d93636;box-shadow:0 6px 0 #a02222}
+.mic i{width:36px;height:36px;border-radius:50%;background:#fff;transition:border-radius .15s}
+.mic.on i{border-radius:7px}
+.mic.on{animation:pulse 1.2s infinite}
+.mic:disabled{opacity:.55}
+.mic:not(:disabled):active{transform:translateY(4px);box-shadow:0 2px 0 #a02222}
+@keyframes pulse{0%{outline:0 solid #d9363666}100%{outline:18px solid #d9363600}}
+.recmsg{text-align:center;font-weight:600;min-height:28px;margin-bottom:14px}
+.recmsg.bad{color:var(--no)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

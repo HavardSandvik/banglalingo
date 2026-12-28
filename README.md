@@ -5,6 +5,8 @@ Short lessons in Bengali for English speakers. A static site: no build step, no 
 - `course.json`: all words, sentences and letters as `[Bengali, romanised, English, [other accepted word orders]]`. Edit this to change the course.
 - `app.js`, `style.css`: the app.
 - `audio/`: optional MP3 clips. Without them the app uses the device's own Bengali voice, if it has one.
+- `#record`: page where family record the lines on a phone and send them as one zip.
+- `tools/import_recordings.py`: turns that zip into trimmed, evened-out clips in `audio/`.
 - `tools/make_audio.py`: makes the clips and `audio/manifest.json`.
 
 Run locally with `python3 -m http.server`. After a change, raise the `?v=` numbers in `index.html` so browsers fetch the new files.
