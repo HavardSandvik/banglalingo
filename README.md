@@ -1,6 +1,6 @@
 # Banglalingo
 
-Short lessons in Kolkata Bengali for English speakers. A static site: no build step, no backend, no tracking. Progress stays in the browser.
+Short lessons in Bengali for English speakers. A static site: no build step, no backend, no tracking. Progress stays in the browser.
 
 - `course.json`: all words, sentences and letters as `[Bengali, romanised, English, [other accepted word orders]]`. Edit this to change the course.
 - `app.js`, `style.css`: the app.
