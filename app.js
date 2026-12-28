@@ -4,7 +4,7 @@ const get = f => fetch(f + V).then(r => r.json());
 const [course, manifest] = await Promise.all([get('course.json'), get('audio/manifest.json').catch(() => ({}))]);
 const app = document.getElementById('app');
 const KEY = 'banglalingo-v1';
-const fresh = () => ({ done: {}, cards: {}, days: [], show: 'both', review: {} });
+const fresh = () => ({ done: {}, cards: {}, days: [], show: 'both', sound: true, review: {} });
 let st = fresh();
 try { st = { ...st, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
@@ -64,6 +64,24 @@ const say = it => {
   playing?.pause();
   if (manifest[it.bn]) { playing = new Audio('audio/' + manifest[it.bn]); playing.play().catch(() => deviceSay(it)); }
   else deviceSay(it);
+};
+let later;
+const sayLater = (it, ms) => { clearTimeout(later); later = setTimeout(() => say(it), ms); };
+
+/* ---------- answer sound: a small bell made in the browser, no audio file ---------- */
+let ctx;
+const pling = (notes = [[880, 0], [1318.5, .09]]) => {
+  if (!st.sound) return;
+  try {
+    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state !== 'running') ctx.resume();
+    for (const [f, at] of notes) for (const [mult, vol] of [[1, .22], [2, .07], [3, .025]]) {
+      const t = ctx.currentTime + at + .01, o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f * mult;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + .5 / mult + .1);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + .65);
+    }
+  } catch {}
 };
 const sayBtn = (it, label = 'Listen') => canSay(it) && h('button', { class: 'say', onclick: e => { e.stopPropagation(); say(it); } }, label);
 
@@ -184,7 +202,7 @@ const pairs = (items, ready, finish) => {
     if (side === 'bn') say(it);
     if (!a || a.side === side) { a?.btn.classList.remove('sel'); a = { btn, it, side }; btn.classList.add('sel'); return; }
     const first = a; a = null; first.btn.classList.remove('sel');
-    if (first.it === it) { [btn, first.btn].forEach(b => { b.classList.add('gone'); b.disabled = true; }); if (!--left) finish(items.map(i => [i, !missed.has(i)])); }
+    if (first.it === it) { if (left > 1) pling([[880, 0]]); else pling(); [btn, first.btn].forEach(b => { b.classList.add('gone'); b.disabled = true; }); if (!--left) finish(items.map(i => [i, !missed.has(i)])); }
     else { missed.add(it); missed.add(first.it); [btn, first.btn].forEach(b => { b.classList.add('bad'); setTimeout(() => b.classList.remove('bad'), 500); }); }
   };
   const L = shuffle(items), R = shuffle(items), cells = [];
@@ -231,9 +249,9 @@ const plan = (items, isNew) => {
 const run = (title, items, isNew, done) => {
   const q = plan(items, isNew); let i = 0, right = 0, asked = 0; const graded = new Set();
   const fill = h('i'), body = h('div', { class: 'pad' }), foot = h('div', { class: 'foot' });
-  app.replaceChildren(h('div', { class: 'bar' }, h('button', { class: 'x', 'aria-label': 'Leave lesson', onclick: () => { save(); done(null); } }, '×'), h('div', { class: 'track' }, fill)), body, foot);
+  app.replaceChildren(h('div', { class: 'bar' }, h('button', { class: 'x', 'aria-label': 'Leave lesson', onclick: () => { clearTimeout(later); save(); done(null); } }, '×'), h('div', { class: 'track' }, fill)), body, foot);
   const mark = (it, ok) => { if (!graded.has(it.id)) { graded.add(it.id); asked++; if (ok) right++; grade(it, ok); } };
-  const next = () => { i++; i < q.length ? step() : end(); };
+  const next = () => { clearTimeout(later); i++; i < q.length ? step() : end(); };
   const step = () => {
     window.scrollTo(0, 0);
     fill.style.width = i / q.length * 100 + '%';
@@ -252,8 +270,9 @@ const run = (title, items, isNew, done) => {
       go.disabled = true;
       go.onclick = () => {
         const r = ex.check(); mark(it, r.ok);
+        if (r.ok) pling();
         if (!r.ok) q.push([kind, it]);
-        if (kind !== 'en' && kind !== 'listen') say(it);
+        if (kind !== 'en' && kind !== 'listen') sayLater(it, r.ok && st.sound ? 500 : 0);
         foot.replaceChildren(h('div', { class: 'fb ' + (r.ok ? 'good' : 'bad'), role: 'status' }, h('b', {}, r.ok ? 'Correct' : 'Not quite'), r.note && h('p', {}, r.note),
           h('p', {}, bnText(it.bn), it.kind === 'letter' ? ` = ${it.ro}` : ` ${it.ro}`), it.kind !== 'letter' && h('p', {}, it.en)));
         cont();
@@ -290,11 +309,13 @@ function home() {
     d.length > 0 && h('button', { class: 'btn alt', style: 'margin-top:10px', onclick: () => run('Review', d.slice(0, 15), false, r => r !== true && home()) }, `Review ${Math.min(d.length, 15)} due`),
     !voice && !Object.keys(manifest).length && h('p', { class: 'note' }, 'This device has no Bengali voice, so lessons are silent. On iPhone, add one under Settings, Accessibility, Read & Speak (Spoken Content on older versions), Voices, then reopen this page.'),
     h('h2', { class: 'sect' }, 'Units'),
-    units.map((u, i) => h('button', { class: 'unit', onclick: () => unit(u, i) }, h('span', { class: 'n', lang: 'bn' }, bnNum(i + 1)), h('span', {}, h('b', {}, u.title), h('small', { lang: 'bn' }, u.bn)), dots(u.lessons))),
+    units.map((u, i) => h('button', { class: 'unit c' + i % 5, onclick: () => unit(u, i) }, h('span', { class: 'n', lang: 'bn' }, bnNum(i + 1)), h('span', {}, h('b', {}, u.title), h('small', { lang: 'bn' }, u.bn)), dots(u.lessons))),
     h('h2', { class: 'sect' }, 'The script'),
-    groups.map(g => h('button', { class: 'unit', onclick: () => script(g) }, h('span', { class: 'n', lang: 'bn' }, g.letters[0][0]), h('span', {}, h('b', {}, g.title), h('small', { lang: 'bn' }, g.letters.map(l => l[0]).join(' '))), dots([g]))),
+    groups.map((g, i) => h('button', { class: 'unit c' + (i + 1) % 5, onclick: () => script(g) }, h('span', { class: 'n', lang: 'bn' }, g.letters[0][0]), h('span', {}, h('b', {}, g.title), h('small', { lang: 'bn' }, g.letters.map(l => l[0]).join(' '))), dots([g]))),
     h('h2', { class: 'sect' }, 'Show Bengali in'),
     h('div', { class: 'seg' }, seg.map(([k, t]) => h('button', { 'aria-pressed': String(st.show === k), onclick: () => { st.show = k; save(); const y = scrollY; home(); scrollTo(0, y); } }, t))),
+    h('h2', { class: 'sect' }, 'Sound when correct'),
+    h('div', { class: 'seg' }, [[true, 'On'], [false, 'Off']].map(([k, t]) => h('button', { 'aria-pressed': String(st.sound === k), onclick: () => { st.sound = k; save(); pling(); const y = scrollY; home(); scrollTo(0, y); } }, t))),
     h('h2', { class: 'sect' }, 'More'),
     h('button', { class: 'les', onclick: review }, h('span', {}, 'Check the Bengali'), h('span', {}, 'for native speakers')),
     h('button', { class: 'les', onclick: backup }, h('span', {}, 'Back up progress'), h('span', {}, 'move to another device'))));
