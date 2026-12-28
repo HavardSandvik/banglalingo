@@ -318,6 +318,7 @@ function home() {
     h('div', { class: 'seg' }, [[true, 'On'], [false, 'Off']].map(([k, t]) => h('button', { 'aria-pressed': String(st.sound === k), onclick: () => { st.sound = k; save(); pling(); const y = scrollY; home(); scrollTo(0, y); } }, t))),
     h('h2', { class: 'sect' }, 'More'),
     h('button', { class: 'les', onclick: review }, h('span', {}, 'Check the Bengali'), h('span', {}, 'for native speakers')),
+    h('button', { class: 'les', onclick: record }, h('span', {}, 'Record your voice'), h('span', {}, 'for family')),
     h('button', { class: 'les', onclick: backup }, h('span', {}, 'Back up progress'), h('span', {}, 'move to another device'))));
 }
 function startLesson(u, l) { const idx = units.indexOf(u); run(`${u.title}: ${l.name.toLowerCase()}`, l.items, true, r => { if (r === true) st.done[l.id] = 1; else unit(u, idx); }); }
@@ -375,5 +376,138 @@ function backup() {
     h('button', { class: 'btn', onclick: () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(st)], { type: 'application/json' })), download: `banglalingo-${today()}.json` }); a.click(); } }, 'Save backup file'),
     h('h2', { class: 'sect' }, 'Restore from a file'), h('p', {}, 'This replaces the progress on this device.'), file, status));
 }
-location.hash === '#check' ? review() : home();
-addEventListener('hashchange', () => { if (location.hash === '#check') review(); });
+
+/* ---------- family recordings: kept on this device until they are sent as one zip ---------- */
+const db = () => new Promise((ok, no) => {
+  const q = indexedDB.open('banglalingo-voice', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('clips');
+  q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error);
+});
+const clipDo = async (mode, fn) => {
+  const d = await db();
+  try {
+    return await new Promise((ok, no) => {
+      const t = d.transaction('clips', mode), q = fn(t.objectStore('clips'));
+      t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error);
+    });
+  } finally { d.close(); }
+};
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+const crc32 = b => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+const zip = files => { // uncompressed: the clips are already compressed
+  const out = [], dir = []; let at = 0, dirLen = 0;
+  for (const [name, data] of files) {
+    const n = new TextEncoder().encode(name), v = new DataView(new ArrayBuffer(26));
+    [[0, 20], [2, 0], [4, 0], [6, 0], [8, 33]].forEach(([o, x]) => v.setUint16(o, x, true));
+    v.setUint32(10, crc32(data), true); v.setUint32(14, data.length, true); v.setUint32(18, data.length, true); v.setUint16(22, n.length, true);
+    const pos = new DataView(new ArrayBuffer(4)); pos.setUint32(0, at, true);
+    out.push(Uint8Array.of(80, 75, 3, 4), v.buffer, n, data);
+    dir.push(Uint8Array.of(80, 75, 1, 2, 20, 0), v.buffer, new Uint8Array(10), pos.buffer, n);
+    at += 30 + n.length + data.length; dirLen += 46 + n.length;
+  }
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, dirLen, true); e.setUint32(16, at, true);
+  return new Blob([...out, ...dir, e.buffer], { type: 'application/zip' });
+};
+let live = null; // the take in progress
+const dropTake = () => { if (live) { live.cancel = true; live.stop(); live = null; } playing?.pause(); };
+
+async function record() {
+  dropTake(); history.replaceState(null, '', '#record');
+  let have;
+  try { have = new Set(await clipDo('readonly', o => o.getAllKeys())); }
+  catch { return show(top('Record your voice'), h('div', { class: 'pad' }, back(home, 'Home'), h('p', { class: 'note' }, 'This browser cannot save recordings. If it is in private mode, open the page in a normal tab.'))); }
+  const lines = units.flatMap(u => [...u.words, ...u.sents]), n = lines.filter(l => have.has(l.bn)).length;
+  const status = h('p', { role: 'status', style: 'margin-top:10px' });
+  const who = h('input', { class: 'type', type: 'text', maxlength: 40, autocomplete: 'off', id: 'who', oninput: () => { st.voiceName = who.value; save(); } });
+  who.value = st.voiceName || '';
+  const send = async () => {
+    const files = [], index = {};
+    for (const l of lines) {
+      if (!have.has(l.bn)) continue;
+      const c = await clipDo('readonly', o => o.get(l.bn));
+      const f = String(files.length + 1).padStart(3, '0') + (/mp4|aac/.test(c.type) ? '.m4a' : /ogg/.test(c.type) ? '.ogg' : '.webm');
+      files.push([f, new Uint8Array(c.data)]); index[f] = l.bn;
+    }
+    files.push(['lines.json', new TextEncoder().encode(JSON.stringify(index))]);
+    const slug = who.value.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+    const file = new File([zip(files)], `banglalingo-voice${slug && '-' + slug}.zip`, { type: 'application/zip' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = h('a', { href: URL.createObjectURL(file), download: file.name }); a.click();
+    status.textContent = `Saved as ${file.name} in your downloads. Send that file to the person who gave you this link.`;
+  };
+  if (location.hash !== '#record') return;
+  show(top('Record your voice', 'আপনার গলায় বাংলা'), h('div', { class: 'pad' }, back(home, 'Home'),
+    h('p', { class: 'note' }, 'Read each line aloud, the way you would say it at home. Do as many as you like, then send them. Your clips stay on this phone until then. Clips used in the lessons will be public on this website.'),
+    n > 0 && [h('label', { for: 'who', style: 'font-weight:600' }, 'Whose voice is it? (only used in the file name)'), who,
+      h('button', { class: 'btn', style: 'margin-top:12px', onclick: send }, `Send ${n} ${n === 1 ? 'recording' : 'recordings'}`), status],
+    h('h2', { class: 'sect' }, 'Choose a set'),
+    units.map((u, i) => {
+      const all = [...u.words, ...u.sents], k = all.filter(l => have.has(l.bn)).length;
+      return h('button', { class: 'unit c' + i % 5, onclick: () => recordUnit(u, have) }, h('span', { class: 'n', lang: 'bn' }, bnNum(i + 1)), h('span', {}, h('b', {}, u.title), h('small', {}, `${k} of ${all.length} recorded`)),
+        h('span', { class: 'dots', 'aria-hidden': 'true' }, h('span', { class: 'track' }, h('i', { style: `width:${k / all.length * 100}%` }))));
+    }),
+    n > 0 && h('button', { class: 'link', onclick: async () => { if (confirm(`Delete all ${n} recordings from this phone?`)) { await clipDo('readwrite', o => o.clear()); record(); } } }, 'Delete all recordings from this phone')));
+}
+function recordUnit(u, have) {
+  const lines = [...u.words, ...u.sents];
+  let i = Math.max(0, lines.findIndex(l => !have.has(l.bn)));
+  const fill = h('i'), body = h('div', { class: 'pad' });
+  const go = to => { dropTake(); if (to >= lines.length) record(); else { i = to; draw(); } };
+  const playClip = async it => {
+    const c = await clipDo('readonly', o => o.get(it.bn)); if (!c) return;
+    playing?.pause(); playing = new Audio(URL.createObjectURL(new Blob([c.data], { type: c.type }))); playing.play().catch(() => {});
+  };
+  const draw = (msg, bad) => {
+    const it = lines[i], done = have.has(it.bn);
+    fill.style.width = (i + 1) / lines.length * 100 + '%';
+    const status = h('p', { class: 'recmsg' + (bad ? ' bad' : ''), role: 'status' }, msg || (done ? 'Recorded' : 'Tap, then read the line aloud'));
+    const mic = h('button', { class: 'mic', 'aria-label': done ? 'Record again' : 'Record', onclick: () => live ? live.stop() : take(it, mic, status) }, h('i'));
+    body.replaceChildren(h('h2', { class: 'ask' }, `${i + 1} of ${lines.length}`),
+      h('div', { class: 'big' }, h('div', { class: it.kind === 'sentence' ? 'b s' : 'b', lang: 'bn' }, it.bn), h('div', { class: 'r' }, it.ro), h('div', { class: 'e' }, it.en)),
+      mic, status,
+      ...(done ? [h('button', { class: 'btn alt', onclick: () => playClip(it) }, 'Play it back')] : []),
+      h('div', { class: 'opts two', style: 'margin-top:14px' }, h('button', { class: 'btn alt', disabled: i === 0, onclick: () => go(i - 1) }, 'Back'),
+        h('button', { class: done ? 'btn' : 'btn alt', onclick: () => go(i + 1) }, i === lines.length - 1 ? 'Finish' : done ? 'Next' : 'Skip')));
+  };
+  const take = async (it, mic, status) => {
+    playing?.pause(); mic.disabled = true; status.textContent = 'Starting the microphone';
+    const t = live = { stop() {}, cancel: false };
+    const fail = m => { if (live === t) live = null; if (!t.cancel) draw(m, true); };
+    let stream;
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return fail('This browser cannot record. Open the page in Safari or Chrome.');
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, autoGainControl: true, noiseSuppression: true } }); }
+    catch (e) { return fail(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this page in the browser settings, then try again.' : 'No microphone was found.'); }
+    const free = () => stream.getTracks().forEach(x => x.stop());
+    if (t.cancel) return free();
+    try {
+      const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(x => MediaRecorder.isTypeSupported(x));
+      const m = new MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 96000 }), parts = [];
+      let began = 0, timer;
+      m.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+      m.onstart = () => { began = Date.now(); mic.disabled = false; mic.classList.add('on'); mic.setAttribute('aria-label', 'Stop'); status.textContent = 'Speak now, then tap to stop'; };
+      m.onstop = async () => {
+        clearTimeout(timer); free(); if (t.cancel) return;
+        if (Date.now() - began < 500 || !parts.length) return fail('That was too short. Tap, speak, then tap again.');
+        try {
+          const b = new Blob(parts, { type: m.mimeType || parts[0].type }), data = await b.arrayBuffer();
+          await clipDo('readwrite', o => o.put({ data, type: b.type }, it.bn));
+          have.add(it.bn); if (live === t) live = null;
+          if (!t.cancel) { draw('Recorded'); playClip(it); }
+        } catch { fail('The recording could not be saved. The phone may be out of space.'); }
+      };
+      // A short tail, so the last syllable isn't cut off.
+      t.stop = () => { if (m.state !== 'recording') return; mic.disabled = true; setTimeout(() => m.state === 'recording' && m.stop(), t.cancel ? 0 : 200); };
+      timer = setTimeout(() => t.stop(), 15000);
+      m.start();
+    } catch { free(); fail('The recording could not start. Please try again.'); }
+  };
+  navigator.storage?.persist?.().catch(() => {});
+  app.replaceChildren(h('div', { class: 'bar' }, h('button', { class: 'x', 'aria-label': 'Back to the sets', onclick: record }, '×'), h('div', { class: 'track' }, fill)), body);
+  window.scrollTo(0, 0); draw();
+}
+const route = () => location.hash === '#check' ? review() : location.hash === '#record' ? record() : home();
+route();
+addEventListener('hashchange', () => { if (location.hash) route(); });
