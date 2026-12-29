@@ -29,12 +29,14 @@ const DAY = 864e5;
 /* ---------- items ---------- */
 const mk = (kind, unit) => ([bn, ro, en, alts = []]) => ({ kind, unit, bn, ro, en, alts, id: kind[0] + ':' + bn });
 const units = course.units.map((u, i) => {
-  const words = u.words.map(mk('word', i)), sents = u.sentences.map(mk('sentence', i));
+  const words = u.words.map(mk('word', i)), base = u.sentences.map(mk('sentence', i)), more = (u.more || []).map(mk('sentence', i)), sents = [...base, ...more];
   const lessons = [];
   const n = Math.ceil(words.length / 5), size = Math.ceil(words.length / n);
   for (let k = 0; k < n; k++) lessons.push({ id: `${u.id}-w${k + 1}`, name: `Words ${k + 1}`, items: words.slice(k * size, (k + 1) * size) });
-  const half = Math.ceil(sents.length / 2);
-  lessons.push({ id: `${u.id}-s1`, name: 'Sentences 1', items: sents.slice(0, half) }, { id: `${u.id}-s2`, name: 'Sentences 2', items: sents.slice(half) });
+  const half = Math.ceil(base.length / 2);
+  lessons.push({ id: `${u.id}-s1`, name: 'Sentences 1', items: base.slice(0, half) }, { id: `${u.id}-s2`, name: 'Sentences 2', items: base.slice(half) });
+  if (more.length) lessons.push({ id: `${u.id}-s3`, name: 'Sentences 3', items: more });
+  lessons.push({ id: `${u.id}-p`, name: 'Mixed practice', mix: true, items: [...words, ...sents] });
   return { ...u, words, sents, lessons };
 });
 const groups = course.script.map(g => ({ ...g, items: g.letters.map(([bn, ro]) => ({ kind: 'letter', bn, ro, en: ro, alts: [], id: 'l:' + bn })) }));
@@ -301,8 +303,9 @@ const dots = ls => h('span', { class: 'dots', 'aria-hidden': 'true' }, ls.map(l 
 function home() {
   if (location.hash) history.replaceState(null, '', location.pathname);
   const d = due(), known = Object.keys(st.cards).filter(k => k[0] === 'w' && all.has(k)).length, s = streak();
-  const nextUnit = units.find(u => u.lessons.some(l => !st.done[l.id]));
-  const nextLesson = nextUnit?.lessons.find(l => !st.done[l.id]);
+  // Carry on after the furthest lesson done; only then go back for any that were skipped.
+  const path = units.flatMap(u => u.lessons.map(l => ({ u, l }))), last = path.findLastIndex(x => st.done[x.l.id]);
+  const { u: nextUnit, l: nextLesson } = path.slice(last + 1).find(x => !st.done[x.l.id]) || path.find(x => !st.done[x.l.id]) || {};
   const seg = [['both', 'Both'], ['script', 'বাংলা only'], ['roman', 'Latin only']];
   show(top('Banglalingo', `${known} of ${allWords.length} words started${s ? `, ${s} ${s === 1 ? 'day' : 'days'} in a row` : ''}`), h('div', { class: 'pad' },
     nextLesson && h('button', { class: 'btn', onclick: () => startLesson(nextUnit, nextLesson) }, `${known ? 'Continue' : 'Start'}: ${nextUnit.title}, ${nextLesson.name.toLowerCase()}`),
@@ -321,12 +324,13 @@ function home() {
     h('button', { class: 'les', onclick: record }, h('span', {}, 'Record your voice'), h('span', {}, 'for family')),
     h('button', { class: 'les', onclick: backup }, h('span', {}, 'Back up progress'), h('span', {}, 'move to another device'))));
 }
-function startLesson(u, l) { const idx = units.indexOf(u); run(`${u.title}: ${l.name.toLowerCase()}`, l.items, true, r => { if (r === true) st.done[l.id] = 1; else unit(u, idx); }); }
+function startLesson(u, l) { const idx = units.indexOf(u), items = l.mix ? [...shuffle(u.words).slice(0, 8), ...shuffle(u.sents).slice(0, 7)] : l.items;
+  run(`${u.title}: ${l.name.toLowerCase()}`, items, !l.mix, r => { if (r === true) st.done[l.id] = 1; else unit(u, idx); }); }
 const listItems = items => items.map(it => h('div', { class: 'row' }, h('div', { class: 'top' }, h('div', {}, h('b', { lang: 'bn' }, it.bn), ' ', it.ro, h('div', { class: 'en' }, it.en)), h('div', { class: 'acts' }, canSay(it) && h('button', { onclick: () => say(it) }, 'Listen')))));
 function unit(u, i) {
   const allDone = u.lessons.every(l => st.done[l.id]);
   show(top(u.title, u.bn), h('div', { class: 'pad' }, back(), h('p', { class: 'note' }, u.tip),
-    u.lessons.map(l => h('button', { class: 'les', onclick: () => startLesson(u, l) }, h('span', {}, l.name), h('span', {}, st.done[l.id] ? 'Done' : `${l.items.length} new`))),
+    u.lessons.map(l => h('button', { class: 'les', onclick: () => startLesson(u, l) }, h('span', {}, l.name), h('span', {}, st.done[l.id] ? 'Done' : l.mix ? '15 questions' : `${l.items.length} new`))),
     h('button', { class: 'link', onclick: () => {
       u.lessons.forEach(l => { if (allDone) delete st.done[l.id]; else { st.done[l.id] = 1; l.items.forEach(it => { st.cards[it.id] ??= { box: 2, due: Date.now() + 3 * DAY }; }); } });
       save(); unit(u, i);
