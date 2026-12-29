@@ -27,7 +27,7 @@ def synth(text, key):
 
 def main():
     course = json.loads((ROOT / "course.json").read_text(encoding="utf-8"))
-    lines = [(i[0], i[1]) for u in course["units"] for i in u["words"] + u["sentences"]]
+    lines = [(i[0], i[1]) for u in course["units"] for i in u["words"] + u["sentences"] + u.get("more", [])]
     if "--list" in sys.argv:
         for bn, ro in lines:
             print(name(bn), "have" if (AUDIO / name(bn)).exists() else "----", bn, "|", ro)

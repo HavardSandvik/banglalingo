@@ -20,7 +20,7 @@ def main():
     if len(args) != 1:
         sys.exit(__doc__)
     course = json.loads((ROOT / "course.json").read_text(encoding="utf-8"))
-    known = {i[0]: i[2] for u in course["units"] for i in u["words"] + u["sentences"]}
+    known = {i[0]: i[2] for u in course["units"] for i in u["words"] + u["sentences"] + u.get("more", [])}
     added = kept = 0
     with zipfile.ZipFile(args[0]) as z, tempfile.TemporaryDirectory() as tmp:
         for entry, bn in json.loads(z.read("lines.json")).items():
